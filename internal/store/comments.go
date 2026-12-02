@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/dleandro/transfer-scout-api/internal/models"
@@ -21,6 +22,12 @@ const pgForeignKeyViolation = "23503"
 // a generic 500. Store methods translate pgx.ErrNoRows and foreign-key
 // violations into it; callers outside this package never see pgx errors.
 var ErrRumourNotFound = errors.New("store: rumour not found")
+
+// ErrCommentNotFound is returned by UpdateComment and DeleteComment when no
+// live comment with that id belongs to the caller. A comment that does not
+// exist, was deleted, or belongs to someone else all look the same, so the
+// API can answer 404 without revealing which comment ids exist.
+var ErrCommentNotFound = errors.New("store: comment not found")
 
 const commentColumns = "comments.id, comments.rumour_id, comments.body, comments.created_at, comments.updated_at, users.id, users.display_name, users.avatar_url"
 
@@ -61,7 +68,7 @@ func (s *Store) ListComments(ctx context.Context, rumourID uuid.UUID, limit, off
 		SELECT `+commentColumns+`
 		FROM comments
 		JOIN users ON users.id = comments.user_id
-		WHERE comments.rumour_id = $1
+		WHERE comments.rumour_id = $1 AND comments.deleted_at IS NULL
 		ORDER BY comments.created_at ASC
 		LIMIT $2 OFFSET $3`, rumourID, limit+1, offset)
 	if err != nil {
@@ -85,4 +92,48 @@ func (s *Store) ListComments(ctx context.Context, rumourID uuid.UUID, limit, off
 		hasMore = true
 	}
 	return comments, hasMore, nil
+}
+
+// UpdateComment replaces the body of userID's comment commentID and returns
+// it with its author joined in. Ownership is part of the WHERE clause, so a
+// caller can never edit someone else's comment whatever the handler does.
+// updated_at moves only when the body actually changes, so saving an
+// unchanged comment does not mark it as edited.
+func (s *Store) UpdateComment(ctx context.Context, commentID, userID uuid.UUID, body string) (*models.Comment, error) {
+	row := s.Pool.QueryRow(ctx, `
+		WITH updated AS (
+			UPDATE comments
+			SET body = $3,
+			    updated_at = CASE WHEN body = $3 THEN updated_at ELSE now() END
+			WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+			RETURNING id, rumour_id, user_id, body, created_at, updated_at
+		)
+		SELECT `+commentColumns+`
+		FROM updated AS comments
+		JOIN users ON users.id = comments.user_id`, commentID, userID, body)
+
+	var c models.Comment
+	if err := scanComment(row, &c); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrCommentNotFound
+		}
+		return nil, fmt.Errorf("store: update comment: %w", err)
+	}
+	return &c, nil
+}
+
+// DeleteComment soft-deletes userID's comment commentID. Like
+// UpdateComment, ownership is enforced in the WHERE clause. Deleting a
+// comment that is already deleted returns ErrCommentNotFound: it is gone.
+func (s *Store) DeleteComment(ctx context.Context, commentID, userID uuid.UUID) error {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE comments SET deleted_at = now()
+		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, commentID, userID)
+	if err != nil {
+		return fmt.Errorf("store: delete comment: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCommentNotFound
+	}
+	return nil
 }

@@ -34,6 +34,9 @@ type fakeStore struct {
 	listCommentsErr  error
 	createdComment   *models.Comment
 	createCommentErr error
+	updatedComment   *models.Comment
+	updateCommentErr error
+	deleteCommentErr error
 
 	clubs      []store.ClubFeedItem
 	clubsErr   error
@@ -59,6 +62,7 @@ type fakeStore struct {
 	gotClubsLeagueID                         *uuid.UUID
 	gotID                                    uuid.UUID
 	gotCommentBody                           string
+	gotCommentID                             uuid.UUID
 	gotCommentUserID                         uuid.UUID
 	gotCommentsLimit, gotCommentsOffset      int
 	gotLikeRumourID, gotLikeUserID           uuid.UUID
@@ -125,6 +129,16 @@ func (f *fakeStore) RumourExists(ctx context.Context, id uuid.UUID) (bool, error
 		return false, f.rumourExistsErr
 	}
 	return f.rumourExists, nil
+}
+
+func (f *fakeStore) UpdateComment(ctx context.Context, commentID, userID uuid.UUID, body string) (*models.Comment, error) {
+	f.gotCommentID, f.gotCommentUserID, f.gotCommentBody = commentID, userID, body
+	return f.updatedComment, f.updateCommentErr
+}
+
+func (f *fakeStore) DeleteComment(ctx context.Context, commentID, userID uuid.UUID) error {
+	f.gotCommentID, f.gotCommentUserID = commentID, userID
+	return f.deleteCommentErr
 }
 
 func (f *fakeStore) CreateComment(ctx context.Context, rumourID, userID uuid.UUID, body string) (*models.Comment, error) {

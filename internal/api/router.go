@@ -58,6 +58,8 @@ type Store interface {
 	UpsertUser(ctx context.Context, googleSub, email, displayName, avatarURL string) (*models.User, error)
 	CreateComment(ctx context.Context, rumourID, userID uuid.UUID, body string) (*models.Comment, error)
 	ListComments(ctx context.Context, rumourID uuid.UUID, limit, offset int) (comments []models.Comment, hasMore bool, err error)
+	UpdateComment(ctx context.Context, commentID, userID uuid.UUID, body string) (*models.Comment, error)
+	DeleteComment(ctx context.Context, commentID, userID uuid.UUID) error
 	LikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
 	UnlikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
 	DislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
@@ -116,6 +118,8 @@ func (s *Server) Router() http.Handler {
 			r.Use(auth.RequireAuth(s.authSecret))
 			r.Use(httprate.LimitBy(mutationsRateLimit, time.Minute, auth.KeyByUserID))
 			r.Post("/rumours/{id}/comments", s.handleCreateComment)
+			r.Patch("/comments/{id}", s.handleUpdateComment)
+			r.Delete("/comments/{id}", s.handleDeleteComment)
 			r.Post("/rumours/{id}/like", s.handleLikeRumour)
 			r.Delete("/rumours/{id}/like", s.handleUnlikeRumour)
 			r.Post("/rumours/{id}/dislike", s.handleDislikeRumour)
