@@ -169,7 +169,7 @@ func TestIntegration_ListRumours_FilterByClubAndPlayer(t *testing.T) {
 	}
 
 	t.Run("club filter matches both to_club_id and from_club_id", func(t *testing.T) {
-		items, _, err := s.ListRumours(ctx, 100, 0, store.RumourFilter{ClubID: &club1}, nil)
+		items, _, err := s.ListRumours(ctx, 100, 0, store.RumourFilter{ClubIDs: []uuid.UUID{club1}}, nil)
 		if err != nil {
 			t.Fatalf("list rumours: %v", err)
 		}
@@ -195,7 +195,7 @@ func TestIntegration_ListRumours_FilterByClubAndPlayer(t *testing.T) {
 	})
 
 	t.Run("club and player filters combine with AND", func(t *testing.T) {
-		items, _, err := s.ListRumours(ctx, 100, 0, store.RumourFilter{ClubID: &club1, PlayerID: &player1}, nil)
+		items, _, err := s.ListRumours(ctx, 100, 0, store.RumourFilter{ClubIDs: []uuid.UUID{club1}, PlayerID: &player1}, nil)
 		if err != nil {
 			t.Fatalf("list rumours: %v", err)
 		}

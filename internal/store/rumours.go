@@ -91,14 +91,17 @@ func scanRumourFeedItem(row pgxScanner, item *RumourFeedItem) error {
 		&item.Credibility, &item.LikeCount, &item.DislikeCount, &item.LikedByMe, &item.DislikedByMe)
 }
 
-// RumourFilter narrows ListRumours to rumours involving a specific club,
-// player, and/or league. A nil field means "don't filter on this". ClubID
-// and LeagueID both match either side of the deal (to_club_id OR
-// from_club_id, resp. tc.league_id OR fc.league_id) — a fan of a selling
-// club/league cares about outgoing rumours too. Non-nil fields combine
-// with AND.
+// RumourFilter narrows ListRumours to rumours involving given clubs, a
+// player, and/or given leagues. A nil/empty field means "don't filter on
+// this". ClubIDs and LeagueIDs both match either side of the deal
+// (to_club_id OR from_club_id, resp. tc.league_id OR fc.league_id) — a fan
+// of a selling club/league cares about outgoing rumours too. Several ids in
+// one field combine with OR ("Arsenal or Chelsea"). Non-empty fields
+// combine with AND, except that MatchAny ORs ClubIDs with LeagueIDs ("my
+// clubs or my leagues", the favourites rule; dec_01M8VZ81GMHBY4B8P7F62AMDXD).
+// PlayerID and Following always AND with the rest.
 //
-// LeagueID reads tc.league_id/fc.league_id directly rather than a new
+// LeagueIDs reads tc.league_id/fc.league_id directly rather than a new
 // JOIN/EXISTS against clubs: rumourFeedSelect already joins tc/fc for the
 // name/crest columns, so the league_id column is already there for free.
 //
@@ -110,10 +113,11 @@ func scanRumourFeedItem(row pgxScanner, item *RumourFeedItem) error {
 // matches zero rows rather than erroring or silently ignoring the filter —
 // same "nil viewer never matches" convention as LikedByMe/FollowedByMe.
 type RumourFilter struct {
-	ClubID    *uuid.UUID
+	ClubIDs   []uuid.UUID
 	PlayerID  *uuid.UUID
-	LeagueID  *uuid.UUID
+	LeagueIDs []uuid.UUID
 	Following bool
+	MatchAny  bool
 }
 
 // ListRumours returns the most recently updated rumours matching filter,
@@ -129,19 +133,29 @@ func (s *Store) ListRumours(ctx context.Context, limit, offset int, filter Rumou
 	args := []any{viewerID}
 	var conditions []string
 	argN := 2
-	if filter.ClubID != nil {
-		conditions = append(conditions, fmt.Sprintf("(r.to_club_id = $%d OR r.from_club_id = $%d)", argN, argN))
-		args = append(args, *filter.ClubID)
+	// = ANY keeps the page one statement however many ids are passed, and
+	// still lets the to/from club indexes apply.
+	var placeConditions []string
+	if len(filter.ClubIDs) > 0 {
+		placeConditions = append(placeConditions,
+			fmt.Sprintf("(r.to_club_id = ANY($%d::uuid[]) OR r.from_club_id = ANY($%d::uuid[]))", argN, argN))
+		args = append(args, filter.ClubIDs)
 		argN++
+	}
+	if len(filter.LeagueIDs) > 0 {
+		placeConditions = append(placeConditions,
+			fmt.Sprintf("(tc.league_id = ANY($%d::uuid[]) OR fc.league_id = ANY($%d::uuid[]))", argN, argN))
+		args = append(args, filter.LeagueIDs)
+		argN++
+	}
+	if filter.MatchAny && len(placeConditions) > 1 {
+		conditions = append(conditions, "("+strings.Join(placeConditions, " OR ")+")")
+	} else {
+		conditions = append(conditions, placeConditions...)
 	}
 	if filter.PlayerID != nil {
 		conditions = append(conditions, fmt.Sprintf("r.player_id = $%d", argN))
 		args = append(args, *filter.PlayerID)
-		argN++
-	}
-	if filter.LeagueID != nil {
-		conditions = append(conditions, fmt.Sprintf("(tc.league_id = $%d OR fc.league_id = $%d)", argN, argN))
-		args = append(args, *filter.LeagueID)
 		argN++
 	}
 	if filter.Following {

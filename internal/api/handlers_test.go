@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -98,8 +99,8 @@ func TestHandleListRumours_FilterParamsReachTheStore(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
 		}
-		if fs.gotFilter.LeagueID == nil || *fs.gotFilter.LeagueID != leagueID {
-			t.Errorf("gotFilter.LeagueID = %v, want %v", fs.gotFilter.LeagueID, leagueID)
+		if len(fs.gotFilter.LeagueIDs) != 1 || fs.gotFilter.LeagueIDs[0] != leagueID {
+			t.Errorf("gotFilter.LeagueIDs = %v, want [%v]", fs.gotFilter.LeagueIDs, leagueID)
 		}
 	})
 
@@ -123,8 +124,8 @@ func TestHandleListRumours_FilterParamsReachTheStore(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
 		}
-		if fs.gotFilter.ClubID == nil || *fs.gotFilter.ClubID != clubID {
-			t.Errorf("gotFilter.ClubID = %v, want %v", fs.gotFilter.ClubID, clubID)
+		if len(fs.gotFilter.ClubIDs) != 1 || fs.gotFilter.ClubIDs[0] != clubID {
+			t.Errorf("gotFilter.ClubIDs = %v, want [%v]", fs.gotFilter.ClubIDs, clubID)
 		}
 		if fs.gotFilter.PlayerID == nil || *fs.gotFilter.PlayerID != playerID {
 			t.Errorf("gotFilter.PlayerID = %v, want %v", fs.gotFilter.PlayerID, playerID)
@@ -141,8 +142,8 @@ func TestHandleListRumours_FilterParamsReachTheStore(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
 		}
-		if fs.gotFilter.ClubID != nil || fs.gotFilter.PlayerID != nil || fs.gotFilter.LeagueID != nil {
-			t.Errorf("gotFilter = %+v, want both nil", fs.gotFilter)
+		if fs.gotFilter.ClubIDs != nil || fs.gotFilter.PlayerID != nil || fs.gotFilter.LeagueIDs != nil || fs.gotFilter.MatchAny {
+			t.Errorf("gotFilter = %+v, want all empty", fs.gotFilter)
 		}
 	})
 
@@ -588,4 +589,73 @@ func TestHandleGetRumour_StoreErrorReturns500(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusInternalServerError)
 	}
+}
+
+func TestHandleListRumours_MultiValueFilters(t *testing.T) {
+	club1, club2, league1, league2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+
+	list := func(t *testing.T, query string) (*fakeStore, int) {
+		t.Helper()
+		fs := &fakeStore{}
+		w := httptest.NewRecorder()
+		NewServer(fs, "test-secret", nil).handleListRumours(w,
+			httptest.NewRequest(http.MethodGet, "/api/v1/rumours?"+query, nil))
+		return fs, w.Code
+	}
+
+	t.Run("repeated club_id and league_id are all passed through, in order", func(t *testing.T) {
+		fs, code := list(t, "club_id="+club1.String()+"&club_id="+club2.String()+
+			"&league_id="+league1.String()+"&league_id="+league2.String())
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", code)
+		}
+		if got := fs.gotFilter.ClubIDs; len(got) != 2 || got[0] != club1 || got[1] != club2 {
+			t.Errorf("ClubIDs = %v, want [%v %v]", got, club1, club2)
+		}
+		if got := fs.gotFilter.LeagueIDs; len(got) != 2 || got[0] != league1 || got[1] != league2 {
+			t.Errorf("LeagueIDs = %v, want [%v %v]", got, league1, league2)
+		}
+		if fs.gotFilter.MatchAny {
+			t.Error("MatchAny = true without match=any")
+		}
+	})
+
+	t.Run("an empty club_id is skipped, as it always meant no filter", func(t *testing.T) {
+		fs, code := list(t, "club_id=&club_id="+club1.String())
+		if code != http.StatusOK || len(fs.gotFilter.ClubIDs) != 1 || fs.gotFilter.ClubIDs[0] != club1 {
+			t.Errorf("status %d, ClubIDs = %v, want 200 and [%v]", code, fs.gotFilter.ClubIDs, club1)
+		}
+	})
+
+	t.Run("match=any sets MatchAny; match=all does not", func(t *testing.T) {
+		if fs, code := list(t, "match=any&club_id="+club1.String()); code != http.StatusOK || !fs.gotFilter.MatchAny {
+			t.Errorf("match=any: status %d, MatchAny %v; want 200, true", code, fs.gotFilter.MatchAny)
+		}
+		if fs, code := list(t, "match=all"); code != http.StatusOK || fs.gotFilter.MatchAny {
+			t.Errorf("match=all: status %d, MatchAny %v; want 200, false", code, fs.gotFilter.MatchAny)
+		}
+	})
+
+	bad := map[string]string{
+		"one malformed value among good ones": "club_id=" + club1.String() + "&club_id=nope",
+		"an unknown match value":              "match=some",
+		"more than maxFilterIDs league ids":   strings.Repeat("league_id="+league1.String()+"&", maxFilterIDs+1),
+	}
+	for name, query := range bad {
+		t.Run(name+" is a 400, never a silent partial filter", func(t *testing.T) {
+			fs, code := list(t, query)
+			if code != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400", code)
+			}
+			if fs.listRumoursCalled {
+				t.Error("store was queried despite the bad request")
+			}
+		})
+	}
+
+	t.Run("exactly maxFilterIDs ids is allowed", func(t *testing.T) {
+		if _, code := list(t, strings.Repeat("club_id="+club1.String()+"&", maxFilterIDs)); code != http.StatusOK {
+			t.Errorf("status = %d, want 200", code)
+		}
+	})
 }

@@ -57,6 +57,7 @@ type fakeStore struct {
 	// through to the store (e.g. clamped pagination values).
 	gotLimit, gotOffset                          int
 	gotFilter                                    store.RumourFilter
+	listRumoursCalled                            bool
 	gotViewerID                                  *uuid.UUID
 	gotClubsViewerID                             *uuid.UUID
 	gotClubsLeagueID                             *uuid.UUID
@@ -80,6 +81,7 @@ type fakeStore struct {
 var errStoreUnavailable = errors.New("store: unavailable")
 
 func (f *fakeStore) ListRumours(ctx context.Context, limit, offset int, filter store.RumourFilter, viewerID *uuid.UUID) ([]store.RumourFeedItem, bool, error) {
+	f.listRumoursCalled = true
 	f.gotLimit, f.gotOffset, f.gotFilter, f.gotViewerID = limit, offset, filter, viewerID
 	if f.listErr != nil {
 		return nil, false, f.listErr

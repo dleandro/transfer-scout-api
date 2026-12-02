@@ -76,8 +76,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 //
 // Also accepts optional club_id/player_id/league_id UUID query params
 // (Milestone 3.4, leagues added later) to narrow the feed — see
-// store.RumourFilter for matching rules. A malformed UUID on any of them
-// returns 400; absent params behave exactly as before (no filtering).
+// store.RumourFilter for matching rules. club_id and league_id may repeat
+// (club_id=a&club_id=b, at most maxFilterIDs each) and match any of their
+// values. A malformed UUID on any of them returns 400; absent params behave
+// exactly as before (no filtering).
+//
+// match=any ORs the club and league sets instead of ANDing them (the
+// favourites button: "my clubs or my leagues"). match=all or no match is
+// the default AND; any other value returns 400.
 //
 // following=true narrows to rumours touching a club the caller follows
 // (see store.RumourFilter.Following) — any other value, or an absent
@@ -110,7 +116,7 @@ func (s *Server) handleListRumours(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 
-	clubID, err := parseUUIDParam(r, "club_id")
+	clubIDs, err := parseUUIDListParam(r, "club_id")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -120,16 +126,26 @@ func (s *Server) handleListRumours(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	leagueID, err := parseUUIDParam(r, "league_id")
+	leagueIDs, err := parseUUIDListParam(r, "league_id")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	var matchAny bool
+	switch r.URL.Query().Get("match") {
+	case "", "all":
+	case "any":
+		matchAny = true
+	default:
+		http.Error(w, "invalid match: must be all or any", http.StatusBadRequest)
+		return
+	}
 	filter := store.RumourFilter{
-		ClubID:    clubID,
+		ClubIDs:   clubIDs,
 		PlayerID:  playerID,
-		LeagueID:  leagueID,
+		LeagueIDs: leagueIDs,
 		Following: r.URL.Query().Get("following") == "true",
+		MatchAny:  matchAny,
 	}
 
 	items, hasMore, err := s.store.ListRumours(r.Context(), limit, offset, filter, viewerIDFromContext(r.Context()))
@@ -168,6 +184,32 @@ func parseIntParam(r *http.Request, name string, def int) (int, error) {
 // (nil, nil) if the param is absent — following parseIntParam's
 // absent/invalid/valid convention. An error is returned only when the
 // param is present but not a valid UUID.
+// maxFilterIDs caps repeated club_id/league_id values on GET /rumours: enough
+// for any real favourites list, small enough to keep the ANY array cheap.
+const maxFilterIDs = 25
+
+// parseUUIDListParam parses every value of a repeatable UUID query param.
+// Empty values are skipped (club_id= has always meant "no filter"). A
+// malformed value or more than maxFilterIDs values is an error, which the
+// caller turns into a 400 rather than silently dropping part of the filter.
+func parseUUIDListParam(r *http.Request, name string) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	for _, raw := range r.URL.Query()[name] {
+		if raw == "" {
+			continue
+		}
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s: must be a UUID", name)
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) > maxFilterIDs {
+		return nil, fmt.Errorf("too many %s values: at most %d", name, maxFilterIDs)
+	}
+	return ids, nil
+}
+
 func parseUUIDParam(r *http.Request, name string) (*uuid.UUID, error) {
 	raw := r.URL.Query().Get(name)
 	if raw == "" {
