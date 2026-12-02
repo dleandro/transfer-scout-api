@@ -165,7 +165,7 @@ func TestIntegration_ListRumours_FilterByLeague(t *testing.T) {
 		t.Fatalf("upsert rumour C: %v", err)
 	}
 
-	items, _, err := s.ListRumours(ctx, 100, 0, store.RumourFilter{LeagueID: &leagueAID}, nil)
+	items, _, err := s.ListRumours(ctx, 100, 0, store.RumourFilter{LeagueIDs: []uuid.UUID{leagueAID}}, nil)
 	if err != nil {
 		t.Fatalf("list rumours: %v", err)
 	}
