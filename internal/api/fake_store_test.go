@@ -42,7 +42,7 @@ type fakeStore struct {
 	clubsErr   error
 	players    []models.Player
 	playersErr error
-	leagues    []models.League
+	leagues    []store.LeagueFeedItem
 	leaguesErr error
 
 	likeRumourErr   error
@@ -55,22 +55,26 @@ type fakeStore struct {
 
 	// captured args, so tests can assert what the handler actually passed
 	// through to the store (e.g. clamped pagination values).
-	gotLimit, gotOffset                      int
-	gotFilter                                store.RumourFilter
-	gotViewerID                              *uuid.UUID
-	gotClubsViewerID                         *uuid.UUID
-	gotClubsLeagueID                         *uuid.UUID
-	gotID                                    uuid.UUID
-	gotCommentBody                           string
-	gotCommentID                             uuid.UUID
-	gotCommentUserID                         uuid.UUID
-	gotCommentsLimit, gotCommentsOffset      int
-	gotLikeRumourID, gotLikeUserID           uuid.UUID
-	gotUnlikeRumourID, gotUnlikeUserID       uuid.UUID
-	gotDislikeRumourID, gotDislikeUserID     uuid.UUID
-	gotUndislikeRumourID, gotUndislikeUserID uuid.UUID
-	gotFollowClubID, gotFollowUserID         uuid.UUID
-	gotUnfollowClubID, gotUnfollowUserID     uuid.UUID
+	gotLimit, gotOffset                          int
+	gotFilter                                    store.RumourFilter
+	gotViewerID                                  *uuid.UUID
+	gotClubsViewerID                             *uuid.UUID
+	gotClubsLeagueID                             *uuid.UUID
+	gotID                                        uuid.UUID
+	gotCommentBody                               string
+	gotLeaguesViewerID                           *uuid.UUID
+	gotFollowLeagueUserID, gotFollowLeagueID     uuid.UUID
+	gotUnfollowLeagueUserID, gotUnfollowLeagueID uuid.UUID
+	followLeagueErr, unfollowLeagueErr           error
+	gotCommentID                                 uuid.UUID
+	gotCommentUserID                             uuid.UUID
+	gotCommentsLimit, gotCommentsOffset          int
+	gotLikeRumourID, gotLikeUserID               uuid.UUID
+	gotUnlikeRumourID, gotUnlikeUserID           uuid.UUID
+	gotDislikeRumourID, gotDislikeUserID         uuid.UUID
+	gotUndislikeRumourID, gotUndislikeUserID     uuid.UUID
+	gotFollowClubID, gotFollowUserID             uuid.UUID
+	gotUnfollowClubID, gotUnfollowUserID         uuid.UUID
 }
 
 var errStoreUnavailable = errors.New("store: unavailable")
@@ -98,7 +102,8 @@ func (f *fakeStore) ListPlayers(ctx context.Context) ([]models.Player, error) {
 	return f.players, nil
 }
 
-func (f *fakeStore) ListLeagues(ctx context.Context) ([]models.League, error) {
+func (f *fakeStore) ListLeagues(ctx context.Context, viewerID *uuid.UUID) ([]store.LeagueFeedItem, error) {
+	f.gotLeaguesViewerID = viewerID
 	if f.leaguesErr != nil {
 		return nil, f.leaguesErr
 	}
@@ -175,6 +180,16 @@ func (f *fakeStore) DislikeRumour(ctx context.Context, rumourID, userID uuid.UUI
 func (f *fakeStore) UndislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error {
 	f.gotUndislikeRumourID, f.gotUndislikeUserID = rumourID, userID
 	return f.undislikeErr
+}
+
+func (f *fakeStore) FollowLeague(ctx context.Context, userID, leagueID uuid.UUID) error {
+	f.gotFollowLeagueUserID, f.gotFollowLeagueID = userID, leagueID
+	return f.followLeagueErr
+}
+
+func (f *fakeStore) UnfollowLeague(ctx context.Context, userID, leagueID uuid.UUID) error {
+	f.gotUnfollowLeagueUserID, f.gotUnfollowLeagueID = userID, leagueID
+	return f.unfollowLeagueErr
 }
 
 func (f *fakeStore) FollowClub(ctx context.Context, userID, clubID uuid.UUID) error {

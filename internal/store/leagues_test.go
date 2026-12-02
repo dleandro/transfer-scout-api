@@ -16,7 +16,7 @@ func TestIntegration_ListLeagues_ReturnsSeededPremierLeague(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	leagues, err := s.ListLeagues(ctx)
+	leagues, err := s.ListLeagues(ctx, nil)
 	if err != nil {
 		t.Fatalf("ListLeagues: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestIntegration_GetOrCreateClub_StampsRosterLeagueOnly(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	leagues, err := s.ListLeagues(ctx)
+	leagues, err := s.ListLeagues(ctx, nil)
 	if err != nil {
 		t.Fatalf("ListLeagues: %v", err)
 	}

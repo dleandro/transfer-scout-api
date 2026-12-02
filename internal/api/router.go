@@ -53,7 +53,7 @@ type Store interface {
 	RumourExists(ctx context.Context, id uuid.UUID) (bool, error)
 	ListClubs(ctx context.Context, viewerID *uuid.UUID, leagueID *uuid.UUID) ([]store.ClubFeedItem, error)
 	ListPlayers(ctx context.Context) ([]models.Player, error)
-	ListLeagues(ctx context.Context) ([]models.League, error)
+	ListLeagues(ctx context.Context, viewerID *uuid.UUID) ([]store.LeagueFeedItem, error)
 	Ping(ctx context.Context) error
 	UpsertUser(ctx context.Context, googleSub, email, displayName, avatarURL string) (*models.User, error)
 	CreateComment(ctx context.Context, rumourID, userID uuid.UUID, body string) (*models.Comment, error)
@@ -66,6 +66,8 @@ type Store interface {
 	UndislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
 	FollowClub(ctx context.Context, userID, clubID uuid.UUID) error
 	UnfollowClub(ctx context.Context, userID, clubID uuid.UUID) error
+	FollowLeague(ctx context.Context, userID, leagueID uuid.UUID) error
+	UnfollowLeague(ctx context.Context, userID, leagueID uuid.UUID) error
 }
 
 // GoogleVerifier is the subset of *auth.GoogleVerifier the API needs.
@@ -126,6 +128,8 @@ func (s *Server) Router() http.Handler {
 			r.Delete("/rumours/{id}/dislike", s.handleUndislikeRumour)
 			r.Post("/clubs/{id}/follow", s.handleFollowClub)
 			r.Delete("/clubs/{id}/follow", s.handleUnfollowClub)
+			r.Post("/leagues/{id}/follow", s.handleFollowLeague)
+			r.Delete("/leagues/{id}/follow", s.handleUnfollowLeague)
 		})
 	})
 

@@ -213,8 +213,10 @@ func (s *Server) handleListPlayers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"players": players})
 }
 
+// handleListLeagues is public; followed_by_me reflects the caller when
+// OptionalAuth recognised one, and is false otherwise.
 func (s *Server) handleListLeagues(w http.ResponseWriter, r *http.Request) {
-	leagues, err := s.store.ListLeagues(r.Context())
+	leagues, err := s.store.ListLeagues(r.Context(), viewerIDFromContext(r.Context()))
 	if err != nil {
 		http.Error(w, "failed to list leagues", http.StatusInternalServerError)
 		return

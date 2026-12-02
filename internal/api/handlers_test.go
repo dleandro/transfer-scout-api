@@ -278,7 +278,7 @@ func TestHandleListPlayers(t *testing.T) {
 
 func TestHandleListLeagues(t *testing.T) {
 	t.Run("returns leagues from the store", func(t *testing.T) {
-		fs := &fakeStore{leagues: []models.League{{ID: uuid.New(), Name: "Premier League"}}}
+		fs := &fakeStore{leagues: []store.LeagueFeedItem{{League: models.League{ID: uuid.New(), Name: "Premier League"}}}}
 		srv := NewServer(fs, "test-secret", nil)
 
 		w := httptest.NewRecorder()

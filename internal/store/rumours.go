@@ -103,7 +103,8 @@ func scanRumourFeedItem(row pgxScanner, item *RumourFeedItem) error {
 // name/crest columns, so the league_id column is already there for free.
 //
 // Following narrows to rumours touching (either side, same as ClubID) any
-// club the viewer passed to ListRumours actively follows. It only ever
+// club the viewer passed to ListRumours actively follows, or any club in a
+// league the viewer follows (tc.league_id/fc.league_id, as LeagueID reads). It only ever
 // matches for a non-nil viewerID: the underlying EXISTS subquery compares
 // against viewerID, so Following=true with a nil (anonymous) viewer
 // matches zero rows rather than erroring or silently ignoring the filter —
@@ -146,10 +147,14 @@ func (s *Store) ListRumours(ctx context.Context, limit, offset int, filter Rumou
 	if filter.Following {
 		// $1 is already viewerID (see rumourFeedSelect's comment) — no new
 		// placeholder needed.
-		conditions = append(conditions, `EXISTS (
+		conditions = append(conditions, `(EXISTS (
 			SELECT 1 FROM follows f
 			WHERE f.user_id = $1 AND f.deleted_at IS NULL
-			  AND (f.club_id = r.to_club_id OR f.club_id = r.from_club_id))`)
+			  AND (f.club_id = r.to_club_id OR f.club_id = r.from_club_id))
+		OR EXISTS (
+			SELECT 1 FROM league_follows lf
+			WHERE lf.user_id = $1 AND lf.deleted_at IS NULL
+			  AND (lf.league_id = tc.league_id OR lf.league_id = fc.league_id)))`)
 	}
 
 	query := rumourFeedSelect
