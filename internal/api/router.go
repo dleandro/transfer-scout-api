@@ -60,6 +60,8 @@ type Store interface {
 	ListComments(ctx context.Context, rumourID uuid.UUID, limit, offset int) (comments []models.Comment, hasMore bool, err error)
 	LikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
 	UnlikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
+	DislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
+	UndislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error
 	FollowClub(ctx context.Context, userID, clubID uuid.UUID) error
 	UnfollowClub(ctx context.Context, userID, clubID uuid.UUID) error
 }
@@ -116,6 +118,8 @@ func (s *Server) Router() http.Handler {
 			r.Post("/rumours/{id}/comments", s.handleCreateComment)
 			r.Post("/rumours/{id}/like", s.handleLikeRumour)
 			r.Delete("/rumours/{id}/like", s.handleUnlikeRumour)
+			r.Post("/rumours/{id}/dislike", s.handleDislikeRumour)
+			r.Delete("/rumours/{id}/dislike", s.handleUndislikeRumour)
 			r.Post("/clubs/{id}/follow", s.handleFollowClub)
 			r.Delete("/clubs/{id}/follow", s.handleUnfollowClub)
 		})

@@ -45,13 +45,15 @@ type RumourFeedItem struct {
 	// distinct sources that reported this rumour. NULL if the rumour
 	// somehow has no events yet.
 	Credibility *float64
-	// LikeCount is the number of active (non-unliked) likes on this
-	// rumour — always computed, regardless of viewer.
-	LikeCount int
-	// LikedByMe reports whether the viewer passed to ListRumours/
-	// GetRumourByID has actively liked this rumour. Always false for a
-	// nil (anonymous) viewer.
-	LikedByMe bool
+	// LikeCount and DislikeCount are the active (not removed) likes and
+	// dislikes on this rumour — always computed, regardless of viewer.
+	LikeCount    int
+	DislikeCount int
+	// LikedByMe and DislikedByMe report the active reaction of the viewer
+	// passed to ListRumours/GetRumourByID. At most one is true; both are
+	// always false for a nil (anonymous) viewer.
+	LikedByMe    bool
+	DislikedByMe bool
 }
 
 // rumourFeedSelect's first placeholder ($1) is always the viewer id
@@ -67,9 +69,15 @@ const rumourFeedSelect = `
 	          JOIN sources src ON src.id = re.source_id
 	         WHERE re.rumour_id = r.id) AS credibility,
 	       (SELECT COUNT(*) FROM likes lk
-	         WHERE lk.rumour_id = r.id AND lk.deleted_at IS NULL) AS like_count,
+	         WHERE lk.rumour_id = r.id AND lk.reaction = 'like' AND lk.deleted_at IS NULL) AS like_count,
+	       (SELECT COUNT(*) FROM likes dk
+	         WHERE dk.rumour_id = r.id AND dk.reaction = 'dislike' AND dk.deleted_at IS NULL) AS dislike_count,
 	       EXISTS (SELECT 1 FROM likes vlk
-	                WHERE vlk.rumour_id = r.id AND vlk.user_id = $1 AND vlk.deleted_at IS NULL) AS liked_by_me
+	                WHERE vlk.rumour_id = r.id AND vlk.user_id = $1 AND vlk.reaction = 'like'
+	                  AND vlk.deleted_at IS NULL) AS liked_by_me,
+	       EXISTS (SELECT 1 FROM likes vdk
+	                WHERE vdk.rumour_id = r.id AND vdk.user_id = $1 AND vdk.reaction = 'dislike'
+	                  AND vdk.deleted_at IS NULL) AS disliked_by_me
 	FROM rumours r
 	JOIN players p ON p.id = r.player_id
 	JOIN clubs tc ON tc.id = r.to_club_id
@@ -80,7 +88,7 @@ func scanRumourFeedItem(row pgxScanner, item *RumourFeedItem) error {
 		&item.FeeMinEUR, &item.FeeMaxEUR, &item.Summary, &item.Confidence, &item.CreatedAt, &item.UpdatedAt,
 		&item.PlayerName, &item.ToClubName, &item.ToClubCrest, &item.FromClubName, &item.FromClubCrest,
 		&item.ToClubLeagueID, &item.FromClubLeagueID,
-		&item.Credibility, &item.LikeCount, &item.LikedByMe)
+		&item.Credibility, &item.LikeCount, &item.DislikeCount, &item.LikedByMe, &item.DislikedByMe)
 }
 
 // RumourFilter narrows ListRumours to rumours involving a specific club,

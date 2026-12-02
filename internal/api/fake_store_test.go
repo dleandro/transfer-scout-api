@@ -44,25 +44,29 @@ type fakeStore struct {
 
 	likeRumourErr   error
 	unlikeRumourErr error
+	dislikeErr      error
+	undislikeErr    error
 
 	followClubErr   error
 	unfollowClubErr error
 
 	// captured args, so tests can assert what the handler actually passed
 	// through to the store (e.g. clamped pagination values).
-	gotLimit, gotOffset                  int
-	gotFilter                            store.RumourFilter
-	gotViewerID                          *uuid.UUID
-	gotClubsViewerID                     *uuid.UUID
-	gotClubsLeagueID                     *uuid.UUID
-	gotID                                uuid.UUID
-	gotCommentBody                       string
-	gotCommentUserID                     uuid.UUID
-	gotCommentsLimit, gotCommentsOffset  int
-	gotLikeRumourID, gotLikeUserID       uuid.UUID
-	gotUnlikeRumourID, gotUnlikeUserID   uuid.UUID
-	gotFollowClubID, gotFollowUserID     uuid.UUID
-	gotUnfollowClubID, gotUnfollowUserID uuid.UUID
+	gotLimit, gotOffset                      int
+	gotFilter                                store.RumourFilter
+	gotViewerID                              *uuid.UUID
+	gotClubsViewerID                         *uuid.UUID
+	gotClubsLeagueID                         *uuid.UUID
+	gotID                                    uuid.UUID
+	gotCommentBody                           string
+	gotCommentUserID                         uuid.UUID
+	gotCommentsLimit, gotCommentsOffset      int
+	gotLikeRumourID, gotLikeUserID           uuid.UUID
+	gotUnlikeRumourID, gotUnlikeUserID       uuid.UUID
+	gotDislikeRumourID, gotDislikeUserID     uuid.UUID
+	gotUndislikeRumourID, gotUndislikeUserID uuid.UUID
+	gotFollowClubID, gotFollowUserID         uuid.UUID
+	gotUnfollowClubID, gotUnfollowUserID     uuid.UUID
 }
 
 var errStoreUnavailable = errors.New("store: unavailable")
@@ -147,6 +151,16 @@ func (f *fakeStore) LikeRumour(ctx context.Context, rumourID, userID uuid.UUID) 
 func (f *fakeStore) UnlikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error {
 	f.gotUnlikeRumourID, f.gotUnlikeUserID = rumourID, userID
 	return f.unlikeRumourErr
+}
+
+func (f *fakeStore) DislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error {
+	f.gotDislikeRumourID, f.gotDislikeUserID = rumourID, userID
+	return f.dislikeErr
+}
+
+func (f *fakeStore) UndislikeRumour(ctx context.Context, rumourID, userID uuid.UUID) error {
+	f.gotUndislikeRumourID, f.gotUndislikeUserID = rumourID, userID
+	return f.undislikeErr
 }
 
 func (f *fakeStore) FollowClub(ctx context.Context, userID, clubID uuid.UUID) error {

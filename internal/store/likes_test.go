@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -169,4 +170,111 @@ func mustFind(t *testing.T, items []store.RumourFeedItem, id uuid.UUID) store.Ru
 	}
 	t.Fatalf("rumour %s not found", id)
 	return store.RumourFeedItem{}
+}
+
+func reactionState(t *testing.T, s *store.Store, rumourID, viewer uuid.UUID) store.RumourFeedItem {
+	t.Helper()
+	item, _, err := s.GetRumourByID(context.Background(), rumourID, &viewer)
+	if err != nil {
+		t.Fatalf("GetRumourByID: %v", err)
+	}
+	return *item
+}
+
+func TestIntegration_DislikeRumour_SwitchesAnExistingLike(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	rumourID, userID := createTestRumourAndUser(t, s)
+
+	if err := s.LikeRumour(ctx, rumourID, userID); err != nil {
+		t.Fatalf("LikeRumour: %v", err)
+	}
+	if err := s.DislikeRumour(ctx, rumourID, userID); err != nil {
+		t.Fatalf("DislikeRumour: %v", err)
+	}
+	got := reactionState(t, s, rumourID, userID)
+	if got.LikeCount != 0 || got.DislikeCount != 1 || got.LikedByMe || !got.DislikedByMe {
+		t.Errorf("after like then dislike: likes=%d dislikes=%d liked=%v disliked=%v, want 0/1/false/true",
+			got.LikeCount, got.DislikeCount, got.LikedByMe, got.DislikedByMe)
+	}
+
+	// And back: liking a disliked rumour switches again rather than adding.
+	if err := s.LikeRumour(ctx, rumourID, userID); err != nil {
+		t.Fatalf("LikeRumour (switch back): %v", err)
+	}
+	got = reactionState(t, s, rumourID, userID)
+	if got.LikeCount != 1 || got.DislikeCount != 0 || !got.LikedByMe || got.DislikedByMe {
+		t.Errorf("after switching back: likes=%d dislikes=%d liked=%v disliked=%v, want 1/0/true/false",
+			got.LikeCount, got.DislikeCount, got.LikedByMe, got.DislikedByMe)
+	}
+}
+
+func TestIntegration_RemovingOneReactionNeverRemovesTheOther(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	rumourID, userID := createTestRumourAndUser(t, s)
+
+	if err := s.DislikeRumour(ctx, rumourID, userID); err != nil {
+		t.Fatalf("DislikeRumour: %v", err)
+	}
+	if err := s.UnlikeRumour(ctx, rumourID, userID); err != nil {
+		t.Fatalf("UnlikeRumour: %v", err)
+	}
+	if got := reactionState(t, s, rumourID, userID); got.DislikeCount != 1 || !got.DislikedByMe {
+		t.Errorf("UnlikeRumour removed a dislike: dislikes=%d disliked=%v, want 1/true", got.DislikeCount, got.DislikedByMe)
+	}
+
+	if err := s.UndislikeRumour(ctx, rumourID, userID); err != nil {
+		t.Fatalf("UndislikeRumour: %v", err)
+	}
+	if got := reactionState(t, s, rumourID, userID); got.DislikeCount != 0 || got.DislikedByMe {
+		t.Errorf("after UndislikeRumour: dislikes=%d disliked=%v, want 0/false", got.DislikeCount, got.DislikedByMe)
+	}
+}
+
+func TestIntegration_UndislikeRumour_UnknownRumourReturnsErrRumourNotFound(t *testing.T) {
+	s := newTestStore(t)
+	_, userID := createTestRumourAndUser(t, s)
+
+	if err := s.UndislikeRumour(context.Background(), uuid.New(), userID); !errors.Is(err, store.ErrRumourNotFound) {
+		t.Errorf("UndislikeRumour against unknown rumour: err = %v, want ErrRumourNotFound", err)
+	}
+	if err := s.DislikeRumour(context.Background(), uuid.New(), userID); !errors.Is(err, store.ErrRumourNotFound) {
+		t.Errorf("DislikeRumour against unknown rumour: err = %v, want ErrRumourNotFound", err)
+	}
+}
+
+// Concurrent likes and dislikes from one user must settle on exactly one
+// active reaction: one row per (rumour, user), whichever write landed last.
+func TestIntegration_ConcurrentLikeAndDislikeLeaveOneReaction(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	rumourID, userID := createTestRumourAndUser(t, s)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 40)
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				errs <- s.LikeRumour(ctx, rumourID, userID)
+			} else {
+				errs <- s.DislikeRumour(ctx, rumourID, userID)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent reaction: %v", err)
+		}
+	}
+
+	got := reactionState(t, s, rumourID, userID)
+	if got.LikeCount+got.DislikeCount != 1 || got.LikedByMe == got.DislikedByMe {
+		t.Errorf("after concurrent reactions: likes=%d dislikes=%d liked=%v disliked=%v, want exactly one reaction",
+			got.LikeCount, got.DislikeCount, got.LikedByMe, got.DislikedByMe)
+	}
 }
