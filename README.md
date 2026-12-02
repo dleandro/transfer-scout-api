@@ -7,6 +7,8 @@ REST API. Clubs are matched against a roster of leagues kept as one JSON
 file per league in `internal/store/roster/`.
 
 See [CLAUDE.md](./CLAUDE.md) for architecture, decisions, and current status.
+For how this repo fits with transfer-scout-web and production, see
+[docs/system-overview.md](./docs/system-overview.md).
 
 ## Requirements
 
