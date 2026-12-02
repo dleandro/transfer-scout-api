@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -220,5 +221,81 @@ func TestHandleListComments_MalformedRumourIDReturns400(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
+func TestHandleUpdateAndDeleteComment(t *testing.T) {
+	commentID, userID := uuid.New(), uuid.New()
+	token, err := auth.IssueToken(userID, "test-secret", time.Hour)
+	if err != nil {
+		t.Fatalf("IssueToken: %v", err)
+	}
+	cases := []struct {
+		name     string
+		method   string
+		id       string
+		body     string
+		storeErr error
+		want     int
+		wantBody string
+	}{
+		{name: "edit", method: http.MethodPatch, body: `{"body":"  fixed typo  "}`, want: http.StatusOK, wantBody: "fixed typo"},
+		{name: "edit someone else's", method: http.MethodPatch, body: `{"body":"x"}`, storeErr: store.ErrCommentNotFound, want: http.StatusNotFound},
+		{name: "edit store failure", method: http.MethodPatch, body: `{"body":"x"}`, storeErr: errors.New("boom"), want: http.StatusInternalServerError},
+		{name: "edit to empty", method: http.MethodPatch, body: `{"body":"   "}`, want: http.StatusBadRequest},
+		{name: "edit past the limit", method: http.MethodPatch, body: `{"body":"` + repeatChar("a", 2001) + `"}`, want: http.StatusBadRequest},
+		{name: "edit malformed json", method: http.MethodPatch, body: `{`, want: http.StatusBadRequest},
+		{name: "edit malformed id", method: http.MethodPatch, id: "nope", body: `{"body":"x"}`, want: http.StatusBadRequest},
+		{name: "delete", method: http.MethodDelete, want: http.StatusNoContent},
+		{name: "delete someone else's", method: http.MethodDelete, storeErr: store.ErrCommentNotFound, want: http.StatusNotFound},
+		{name: "delete store failure", method: http.MethodDelete, storeErr: errors.New("boom"), want: http.StatusInternalServerError},
+		{name: "delete malformed id", method: http.MethodDelete, id: "nope", want: http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := &fakeStore{updateCommentErr: tc.storeErr, deleteCommentErr: tc.storeErr}
+			if tc.storeErr == nil {
+				fs.updatedComment = &models.Comment{ID: commentID, Body: "fixed typo"}
+			}
+			srv := NewServer(fs, "test-secret", nil)
+			id := commentID.String()
+			if tc.id != "" {
+				id = tc.id
+			}
+			req := httptest.NewRequest(tc.method, "/api/v1/comments/"+id, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			srv.Router().ServeHTTP(w, req)
+
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d, body=%s", w.Code, tc.want, w.Body.String())
+			}
+			if tc.want == http.StatusOK || tc.want == http.StatusNoContent {
+				if fs.gotCommentID != commentID || fs.gotCommentUserID != userID {
+					t.Errorf("store called with comment=%v user=%v, want comment=%v user=%v (caller from the token)",
+						fs.gotCommentID, fs.gotCommentUserID, commentID, userID)
+				}
+			}
+			if tc.wantBody != "" {
+				if fs.gotCommentBody != tc.wantBody {
+					t.Errorf("store got body %q, want trimmed %q", fs.gotCommentBody, tc.wantBody)
+				}
+				var got models.Comment
+				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Body != tc.wantBody {
+					t.Errorf("response = %s (err %v), want the updated comment", w.Body.String(), err)
+				}
+			}
+		})
+	}
+}
+
+func TestRouter_CommentMutationsRequireAuth(t *testing.T) {
+	srv := NewServer(&fakeStore{}, "test-secret", nil)
+	for _, method := range []string{http.MethodPatch, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, httptest.NewRequest(method, "/api/v1/comments/"+uuid.NewString(), strings.NewReader(`{"body":"x"}`)))
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s /comments/{id} without a token: status = %d, want %d", method, w.Code, http.StatusUnauthorized)
+		}
 	}
 }

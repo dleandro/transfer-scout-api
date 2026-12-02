@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -119,5 +120,100 @@ func TestIntegration_ListComments_HasMoreReflectsWhetherAFurtherPageExists(t *te
 	}
 	if !hasMorePartial {
 		t.Error("expected has_more=true when one row remains beyond the requested page")
+	}
+}
+
+func TestIntegration_UpdateComment_OwnerOnlyAndMovesUpdatedAtOnRealChange(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	rumourID, ownerID := createTestRumourAndUser(t, s)
+	other, err := s.UpsertUser(ctx, "google-sub-"+uuid.NewString(), "other@example.com", "Other", "")
+	if err != nil {
+		t.Fatalf("UpsertUser: %v", err)
+	}
+	created, err := s.CreateComment(ctx, rumourID, ownerID, "first draft")
+	if err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+
+	if _, err := s.UpdateComment(ctx, created.ID, other.ID, "hijacked"); !errors.Is(err, store.ErrCommentNotFound) {
+		t.Errorf("UpdateComment by another user: err = %v, want ErrCommentNotFound", err)
+	}
+	if _, err := s.UpdateComment(ctx, uuid.New(), ownerID, "nothing there"); !errors.Is(err, store.ErrCommentNotFound) {
+		t.Errorf("UpdateComment of an unknown id: err = %v, want ErrCommentNotFound", err)
+	}
+
+	same, err := s.UpdateComment(ctx, created.ID, ownerID, "first draft")
+	if err != nil {
+		t.Fatalf("UpdateComment (unchanged body): %v", err)
+	}
+	if !same.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Errorf("unchanged body moved updated_at from %v to %v; it must not read as edited", created.UpdatedAt, same.UpdatedAt)
+	}
+
+	edited, err := s.UpdateComment(ctx, created.ID, ownerID, "second draft")
+	if err != nil {
+		t.Fatalf("UpdateComment: %v", err)
+	}
+	if edited.Body != "second draft" || edited.Author.ID != ownerID {
+		t.Errorf("edited = body %q author %v, want %q by %v", edited.Body, edited.Author.ID, "second draft", ownerID)
+	}
+	if !edited.UpdatedAt.After(created.UpdatedAt) {
+		t.Errorf("updated_at = %v, want after created %v", edited.UpdatedAt, created.UpdatedAt)
+	}
+
+	listed, _, err := s.ListComments(ctx, rumourID, 10, 0)
+	if err != nil {
+		t.Fatalf("ListComments: %v", err)
+	}
+	if len(listed) != 1 || listed[0].Body != "second draft" {
+		t.Errorf("ListComments = %+v, want the one edited comment", listed)
+	}
+}
+
+func TestIntegration_DeleteComment_OwnerOnlySoftDeletesAndHidesFromList(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	rumourID, ownerID := createTestRumourAndUser(t, s)
+	other, err := s.UpsertUser(ctx, "google-sub-"+uuid.NewString(), "other2@example.com", "Other", "")
+	if err != nil {
+		t.Fatalf("UpsertUser: %v", err)
+	}
+	doomed, err := s.CreateComment(ctx, rumourID, ownerID, "delete me")
+	if err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	kept, err := s.CreateComment(ctx, rumourID, ownerID, "keep me")
+	if err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+
+	if err := s.DeleteComment(ctx, doomed.ID, other.ID); !errors.Is(err, store.ErrCommentNotFound) {
+		t.Errorf("DeleteComment by another user: err = %v, want ErrCommentNotFound", err)
+	}
+	if err := s.DeleteComment(ctx, doomed.ID, ownerID); err != nil {
+		t.Fatalf("DeleteComment: %v", err)
+	}
+	if err := s.DeleteComment(ctx, doomed.ID, ownerID); !errors.Is(err, store.ErrCommentNotFound) {
+		t.Errorf("DeleteComment twice: err = %v, want ErrCommentNotFound", err)
+	}
+	if _, err := s.UpdateComment(ctx, doomed.ID, ownerID, "back from the dead"); !errors.Is(err, store.ErrCommentNotFound) {
+		t.Errorf("UpdateComment of a deleted comment: err = %v, want ErrCommentNotFound", err)
+	}
+
+	listed, _, err := s.ListComments(ctx, rumourID, 10, 0)
+	if err != nil {
+		t.Fatalf("ListComments: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ID != kept.ID {
+		t.Errorf("ListComments = %+v, want only %v", listed, kept.ID)
+	}
+
+	var deletedAt *time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT deleted_at FROM comments WHERE id = $1`, doomed.ID).Scan(&deletedAt); err != nil {
+		t.Fatalf("read deleted row: %v", err)
+	}
+	if deletedAt == nil {
+		t.Error("deleted comment's row has deleted_at NULL; want a soft delete that keeps the row")
 	}
 }
