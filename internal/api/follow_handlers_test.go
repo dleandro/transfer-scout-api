@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -189,5 +190,83 @@ func TestHandleUnfollowClub_MalformedClubIDReturns400(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
+func TestHandleLeagueFollowRoutes(t *testing.T) {
+	cases := []struct {
+		name     string
+		method   string
+		id       string
+		noToken  bool
+		storeErr error
+		want     int
+	}{
+		{name: "follow", method: http.MethodPost, want: http.StatusNoContent},
+		{name: "unfollow", method: http.MethodDelete, want: http.StatusNoContent},
+		{name: "follow unknown league", method: http.MethodPost, storeErr: store.ErrLeagueNotFound, want: http.StatusNotFound},
+		{name: "unfollow unknown league", method: http.MethodDelete, storeErr: store.ErrLeagueNotFound, want: http.StatusNotFound},
+		{name: "follow store failure", method: http.MethodPost, storeErr: errors.New("boom"), want: http.StatusInternalServerError},
+		{name: "malformed id", method: http.MethodPost, id: "nope", want: http.StatusBadRequest},
+		{name: "follow without a token", method: http.MethodPost, noToken: true, want: http.StatusUnauthorized},
+		{name: "unfollow without a token", method: http.MethodDelete, noToken: true, want: http.StatusUnauthorized},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			leagueID, userID := uuid.New(), uuid.New()
+			fs := &fakeStore{followLeagueErr: tc.storeErr, unfollowLeagueErr: tc.storeErr}
+			srv := NewServer(fs, "test-secret", nil)
+			id := leagueID.String()
+			if tc.id != "" {
+				id = tc.id
+			}
+			req := httptest.NewRequest(tc.method, "/api/v1/leagues/"+id+"/follow", nil)
+			if !tc.noToken {
+				token, err := auth.IssueToken(userID, "test-secret", time.Hour)
+				if err != nil {
+					t.Fatalf("IssueToken: %v", err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			w := httptest.NewRecorder()
+			srv.Router().ServeHTTP(w, req)
+
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d, body=%s", w.Code, tc.want, w.Body.String())
+			}
+			if tc.want == http.StatusNoContent {
+				gotUser, gotLeague := fs.gotFollowLeagueUserID, fs.gotFollowLeagueID
+				if tc.method == http.MethodDelete {
+					gotUser, gotLeague = fs.gotUnfollowLeagueUserID, fs.gotUnfollowLeagueID
+				}
+				if gotUser != userID || gotLeague != leagueID {
+					t.Errorf("store called with user=%v league=%v, want user=%v league=%v", gotUser, gotLeague, userID, leagueID)
+				}
+			}
+		})
+	}
+}
+
+func TestHandleListLeagues_PassesTheRecognisedViewer(t *testing.T) {
+	userID := uuid.New()
+	token, err := auth.IssueToken(userID, "test-secret", time.Hour)
+	if err != nil {
+		t.Fatalf("IssueToken: %v", err)
+	}
+
+	fs := &fakeStore{}
+	srv := NewServer(fs, "test-secret", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/leagues", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	srv.Router().ServeHTTP(httptest.NewRecorder(), req)
+	if fs.gotLeaguesViewerID == nil || *fs.gotLeaguesViewerID != userID {
+		t.Errorf("ListLeagues viewer = %v, want %v from the token", fs.gotLeaguesViewerID, userID)
+	}
+
+	fs = &fakeStore{}
+	srv = NewServer(fs, "test-secret", nil)
+	srv.Router().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/leagues", nil))
+	if fs.gotLeaguesViewerID != nil {
+		t.Errorf("ListLeagues viewer = %v for an anonymous request, want nil", *fs.gotLeaguesViewerID)
 	}
 }
