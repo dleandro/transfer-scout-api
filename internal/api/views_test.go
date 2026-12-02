@@ -152,6 +152,54 @@ func TestNewRumourView_LikeCountAndLikedByMeAreUnconditionalInJSON(t *testing.T)
 	if _, ok := decoded["liked_by_me"]; !ok {
 		t.Error("expected liked_by_me present in JSON even at false (unconditional)")
 	}
+	for _, key := range []string{"dislike_count", "disliked_by_me"} {
+		if _, ok := decoded[key]; !ok {
+			t.Errorf("expected %s present in JSON even at its zero value", key)
+		}
+	}
+	if v, ok := decoded["satisfaction_pct"]; !ok || v != nil {
+		t.Errorf("satisfaction_pct = %v (present=%v), want an explicit null with no reactions", v, ok)
+	}
+}
+
+func TestSatisfactionPct(t *testing.T) {
+	cases := []struct {
+		likes, dislikes int
+		want            *float64
+	}{
+		{0, 0, nil},
+		{3, 0, ptr(100.0)},
+		{0, 2, ptr(0.0)},
+		{1, 3, ptr(25.0)},
+		{2, 1, ptr(200.0 / 3)},
+	}
+	for _, tc := range cases {
+		got := satisfactionPct(tc.likes, tc.dislikes)
+		switch {
+		case tc.want == nil && got != nil:
+			t.Errorf("satisfactionPct(%d, %d) = %v, want nil", tc.likes, tc.dislikes, *got)
+		case tc.want != nil && (got == nil || *got != *tc.want):
+			t.Errorf("satisfactionPct(%d, %d) = %v, want %v", tc.likes, tc.dislikes, got, *tc.want)
+		}
+	}
+}
+
+func TestNewRumourView_CarriesDislikesAndSatisfaction(t *testing.T) {
+	item := store.RumourFeedItem{
+		Rumour:       models.Rumour{ID: uuid.New(), PlayerID: uuid.New(), ToClubID: uuid.New(), Status: models.StatusRumoured},
+		LikeCount:    3,
+		DislikeCount: 1,
+		DislikedByMe: true,
+	}
+
+	v := newRumourView(item)
+
+	if v.DislikeCount != 1 || !v.DislikedByMe || v.LikedByMe {
+		t.Errorf("dislike fields = count %d, disliked %v, liked %v; want 1, true, false", v.DislikeCount, v.DislikedByMe, v.LikedByMe)
+	}
+	if v.SatisfactionPct == nil || *v.SatisfactionPct != 75 {
+		t.Errorf("SatisfactionPct = %v, want 75", v.SatisfactionPct)
+	}
 }
 
 func TestNewRumourView_ExposesLeagueIDOnClubsWhenPresent(t *testing.T) {
@@ -227,3 +275,5 @@ func TestNewRumourEventView_CarriesSourceAndArticle(t *testing.T) {
 		t.Errorf("unexpected status: %s", v.Status)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

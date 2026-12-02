@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -189,5 +190,89 @@ func TestHandleUnlikeRumour_MalformedRumourIDReturns400(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+}
+
+func TestHandleDislikeRoutes(t *testing.T) {
+	type route struct {
+		name    string
+		method  string
+		handler func(*Server) http.HandlerFunc
+		got     func(*fakeStore) (uuid.UUID, uuid.UUID)
+		failOn  func(*fakeStore, error)
+	}
+	routes := []route{
+		{
+			name: "dislike", method: http.MethodPost,
+			handler: func(s *Server) http.HandlerFunc { return s.handleDislikeRumour },
+			got:     func(f *fakeStore) (uuid.UUID, uuid.UUID) { return f.gotDislikeRumourID, f.gotDislikeUserID },
+			failOn:  func(f *fakeStore, err error) { f.dislikeErr = err },
+		},
+		{
+			name: "undislike", method: http.MethodDelete,
+			handler: func(s *Server) http.HandlerFunc { return s.handleUndislikeRumour },
+			got:     func(f *fakeStore) (uuid.UUID, uuid.UUID) { return f.gotUndislikeRumourID, f.gotUndislikeUserID },
+			failOn:  func(f *fakeStore, err error) { f.undislikeErr = err },
+		},
+	}
+	cases := []struct {
+		name     string
+		storeErr error
+		id       string
+		noToken  bool
+		want     int
+	}{
+		{name: "success", want: http.StatusNoContent},
+		{name: "unknown rumour", storeErr: store.ErrRumourNotFound, want: http.StatusNotFound},
+		{name: "store failure", storeErr: errors.New("boom"), want: http.StatusInternalServerError},
+		{name: "malformed id", id: "not-a-uuid", want: http.StatusBadRequest},
+		{name: "no token", noToken: true, want: http.StatusUnauthorized},
+	}
+	for _, rt := range routes {
+		for _, tc := range cases {
+			t.Run(rt.name+"/"+tc.name, func(t *testing.T) {
+				rumourID, userID := uuid.New(), uuid.New()
+				id := rumourID.String()
+				if tc.id != "" {
+					id = tc.id
+				}
+				fs := &fakeStore{}
+				rt.failOn(fs, tc.storeErr)
+				srv := NewServer(fs, "test-secret", nil)
+
+				req := withURLParam(httptest.NewRequest(rt.method, "/api/v1/rumours/"+id+"/dislike", nil), "id", id)
+				if !tc.noToken {
+					token, err := auth.IssueToken(userID, "test-secret", time.Hour)
+					if err != nil {
+						t.Fatalf("IssueToken: %v", err)
+					}
+					req.Header.Set("Authorization", "Bearer "+token)
+				}
+				w := httptest.NewRecorder()
+				auth.RequireAuth("test-secret")(rt.handler(srv)).ServeHTTP(w, req)
+
+				if w.Code != tc.want {
+					t.Fatalf("status = %d, want %d, body=%s", w.Code, tc.want, w.Body.String())
+				}
+				if tc.want == http.StatusNoContent {
+					if gotRumour, gotUser := rt.got(fs); gotRumour != rumourID || gotUser != userID {
+						t.Errorf("store called with rumour=%v user=%v, want rumour=%v user=%v", gotRumour, gotUser, rumourID, userID)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestRouter_DislikeRoutesAreMountedBehindAuth goes through Router(): an
+// unmounted route would answer 404/405 rather than RequireAuth's 401.
+func TestRouter_DislikeRoutesAreMountedBehindAuth(t *testing.T) {
+	srv := NewServer(&fakeStore{}, "test-secret", nil)
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, httptest.NewRequest(method, "/api/v1/rumours/"+uuid.NewString()+"/dislike", nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s /dislike without a token: status = %d, want %d", method, w.Code, http.StatusUnauthorized)
+		}
 	}
 }
