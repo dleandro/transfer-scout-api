@@ -39,6 +39,15 @@ type Config struct {
 	// worker binaries, which never set or need them.
 	AuthJWTSecret  string
 	GoogleClientID string
+	// Paddle* configure the premium tier (cmd/api only). All optional:
+	// with PaddleAPIKey or PaddleWebhookSecret unset, billing stays off and
+	// its endpoints answer 503. PaddleEnvironment is "sandbox" unless set
+	// to exactly "live", so a half-configured deploy cannot take real money.
+	PaddleAPIKey        string
+	PaddleWebhookSecret string
+	PaddleEnvironment   string
+	PaddlePriceMonthly  string
+	PaddlePriceYearly   string
 }
 
 func Load() (Config, error) {
@@ -58,6 +67,11 @@ func Load() (Config, error) {
 		TransferWindow:           getEnv("TRANSFER_WINDOW", "summer-2026"),
 		AuthJWTSecret:            getEnv("AUTH_JWT_SECRET", ""),
 		GoogleClientID:           getEnv("GOOGLE_CLIENT_ID", ""),
+		PaddleAPIKey:             getEnv("PADDLE_API_KEY", ""),
+		PaddleWebhookSecret:      getEnv("PADDLE_WEBHOOK_SECRET", ""),
+		PaddleEnvironment:        getEnv("PADDLE_ENVIRONMENT", "sandbox"),
+		PaddlePriceMonthly:       getEnv("PADDLE_PRICE_MONTHLY", ""),
+		PaddlePriceYearly:        getEnv("PADDLE_PRICE_YEARLY", ""),
 	}
 
 	if cfg.DatabaseURL == "" {

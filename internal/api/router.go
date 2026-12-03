@@ -68,6 +68,8 @@ type Store interface {
 	UnfollowClub(ctx context.Context, userID, clubID uuid.UUID) error
 	FollowLeague(ctx context.Context, userID, leagueID uuid.UUID) error
 	UnfollowLeague(ctx context.Context, userID, leagueID uuid.UUID) error
+	ApplySubscriptionEvent(ctx context.Context, e store.SubscriptionEvent) error
+	GetEntitlement(ctx context.Context, userID uuid.UUID) (store.Entitlement, error)
 }
 
 // GoogleVerifier is the subset of *auth.GoogleVerifier the API needs.
@@ -82,10 +84,14 @@ type Server struct {
 	store          Store
 	authSecret     string
 	googleVerifier GoogleVerifier
+	billing        BillingConfig
+	// now is the clock webhook signatures are checked against; a field so
+	// tests can sign with a fixed past timestamp.
+	now func() time.Time
 }
 
 func NewServer(s Store, authSecret string, googleVerifier GoogleVerifier) *Server {
-	return &Server{store: s, authSecret: authSecret, googleVerifier: googleVerifier}
+	return &Server{store: s, authSecret: authSecret, googleVerifier: googleVerifier, now: time.Now}
 }
 
 func (s *Server) Router() http.Handler {
@@ -100,6 +106,10 @@ func (s *Server) Router() http.Handler {
 	// Google's front end answers them with its own HTML 404 and the request
 	// never reaches the container.
 	r.Get("/health", s.handleHealth)
+
+	// Outside /api/v1: Paddle's servers are the caller, so the per-IP rate
+	// limit and bearer auth do not apply; the signature is the auth.
+	r.Post("/webhooks/paddle", s.handlePaddleWebhook)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(middleware.Compress(gzipLevel, "application/json"))
@@ -116,9 +126,18 @@ func (s *Server) Router() http.Handler {
 		r.Get("/rumours/{id}/comments", s.handleListComments)
 		r.Post("/auth/google", s.handleGoogleAuth)
 
+		// Authenticated reads: not under the mutations limiter, since the
+		// web asks for premium status while rendering pages.
+		r.Group(func(r chi.Router) {
+			r.Use(auth.RequireAuth(s.authSecret))
+			r.Get("/me/premium", s.handleGetPremium)
+		})
+
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireAuth(s.authSecret))
 			r.Use(httprate.LimitBy(mutationsRateLimit, time.Minute, auth.KeyByUserID))
+			r.Post("/me/billing/checkout", s.handleCreateCheckout)
+			r.Post("/me/billing/portal", s.handleCreatePortalSession)
 			r.Post("/rumours/{id}/comments", s.handleCreateComment)
 			r.Patch("/comments/{id}", s.handleUpdateComment)
 			r.Delete("/comments/{id}", s.handleDeleteComment)

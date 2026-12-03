@@ -76,6 +76,24 @@ type fakeStore struct {
 	gotUndislikeRumourID, gotUndislikeUserID     uuid.UUID
 	gotFollowClubID, gotFollowUserID             uuid.UUID
 	gotUnfollowClubID, gotUnfollowUserID         uuid.UUID
+
+	appliedEvents  []store.SubscriptionEvent
+	applyEventErr  error
+	entitlement    store.Entitlement
+	entitlementErr error
+}
+
+func (f *fakeStore) ApplySubscriptionEvent(_ context.Context, e store.SubscriptionEvent) error {
+	if f.applyEventErr != nil {
+		return f.applyEventErr
+	}
+	f.appliedEvents = append(f.appliedEvents, e)
+	return nil
+}
+
+func (f *fakeStore) GetEntitlement(_ context.Context, userID uuid.UUID) (store.Entitlement, error) {
+	f.gotID = userID
+	return f.entitlement, f.entitlementErr
 }
 
 var errStoreUnavailable = errors.New("store: unavailable")

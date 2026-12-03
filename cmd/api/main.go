@@ -14,6 +14,7 @@ import (
 
 	"github.com/dleandro/transfer-scout-api/internal/api"
 	"github.com/dleandro/transfer-scout-api/internal/auth"
+	"github.com/dleandro/transfer-scout-api/internal/billing"
 	"github.com/dleandro/transfer-scout-api/internal/config"
 	"github.com/dleandro/transfer-scout-api/internal/db"
 	"github.com/dleandro/transfer-scout-api/internal/store"
@@ -69,6 +70,20 @@ func main() {
 	}
 
 	srv := api.NewServer(store.New(pool), cfg.AuthJWTSecret, googleVerifier)
+	if cfg.PaddleAPIKey != "" && cfg.PaddleWebhookSecret != "" {
+		sandbox := cfg.PaddleEnvironment != "live"
+		srv.WithBilling(api.BillingConfig{
+			Client:        billing.NewClient(cfg.PaddleAPIKey, sandbox),
+			WebhookSecret: cfg.PaddleWebhookSecret,
+			Prices: map[string]string{
+				"monthly": cfg.PaddlePriceMonthly,
+				"yearly":  cfg.PaddlePriceYearly,
+			},
+		})
+		slog.Info("api: billing enabled", "sandbox", sandbox)
+	} else {
+		slog.Info("api: billing disabled (PADDLE_API_KEY or PADDLE_WEBHOOK_SECRET unset)")
+	}
 
 	httpServer := &http.Server{
 		Addr:    ":" + cfg.APIPort,
